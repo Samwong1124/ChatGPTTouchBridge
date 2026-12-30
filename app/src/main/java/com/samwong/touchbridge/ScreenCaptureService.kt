@@ -135,7 +135,12 @@ class ScreenCaptureService : Service() {
                 return
             }
             val bitmap = imageToBitmap(image) ?: return
-            val input = InputImage.fromBitmap(bitmap, 0)
+            // Run on a capped analysis frame to reduce latency on high-resolution phones.
+            val analysisBitmap = if (bitmap.width > 960) {
+                val ratio = 960f / bitmap.width.toFloat()
+                Bitmap.createScaledBitmap(bitmap, 960, (bitmap.height * ratio).toInt().coerceAtLeast(1), true)
+            } else bitmap
+            val input = InputImage.fromBitmap(analysisBitmap, 0)
             val textTask = recognizer.process(input)
                 .addOnSuccessListener { result ->
                     val text = result.text.trim()
@@ -163,7 +168,7 @@ class ScreenCaptureService : Service() {
                             put("confidence", category?.confidence ?: 0f)
                         }
                     }
-                    saveVisionExample(bitmap, descriptions)
+                    saveVisionExample(analysisBitmap, descriptions)
                     val summary = if (descriptions.isEmpty()) "未找到通用物件" else
                         descriptions.take(5).joinToString("、") { it.optString("label") }
                     sendStatus("圖像分析：${descriptions.size} 個物件（${summary}）")
@@ -171,6 +176,7 @@ class ScreenCaptureService : Service() {
                 .addOnFailureListener { sendStatus("圖像分析失敗；文字辨識仍可使用") }
             com.google.android.gms.tasks.Tasks.whenAllComplete(textTask, objectTask)
                 .addOnCompleteListener {
+                    if (analysisBitmap !== bitmap) analysisBitmap.recycle()
                     bitmap.recycle()
                     processing.set(false)
                 }
