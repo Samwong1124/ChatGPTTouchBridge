@@ -179,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         permissionCard.addView(actionButton("重新檢查權限狀態", false) { refreshPrivilegeStatus() }, matchWrap())
         content.addView(permissionCard, matchWrap())
         content.addView(TextView(this).apply {
-            text = "本機學習：只記錄你確認且成功的點擊例子；不會自動操作付款、刪除或發送等高風險項目。\n\n提示：Shizuku、KernelSU Root 與無障礙服務是三種不同權限。語音辨識由手機系統語音服務提供。"
+            text = "本機視覺資料：每隔約 5 秒保存一張經你授權分享的畫面樣本，並記錄通用物件標籤及位置。資料只留在本機。這是通用物件偵測，不代表已能識別荒野亂鬥角色或理解遊戲策略。\n\n本機學習：只記錄你確認且成功的點擊例子。\n\n提示：Shizuku、KernelSU Root 與無障礙服務是三種不同權限。語音辨識由手機系統語音服務提供。"
             textSize = 12f
             setTextColor(Color.rgb(145, 158, 183))
             setPadding(dp(5), dp(16), dp(5), dp(8))
