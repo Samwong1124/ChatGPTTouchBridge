@@ -115,6 +115,12 @@ class ScreenCaptureService : Service() {
 
     private fun processImage(image: Image) {
         try {
+            // Keep the last target-app OCR result when the user returns to Touch Bridge.
+            if (TouchAccessibilityService.isTouchBridgeForeground()) {
+                image.close()
+                processing.set(false)
+                return
+            }
             val bitmap = imageToBitmap(image) ?: return
             recognizer.process(InputImage.fromBitmap(bitmap, 0))
                 .addOnSuccessListener { result ->
@@ -122,7 +128,7 @@ class ScreenCaptureService : Service() {
                     if (text.isNotBlank()) {
                         latestText = text
                         saveRecognizedText(text)
-                        sendStatus("畫面讀取中，已辨識文字")
+                        sendStatus("畫面讀取中，已辨識文字", text)
                     } else {
                         sendStatus("畫面讀取中，暫時未找到文字")
                     }
@@ -180,8 +186,9 @@ class ScreenCaptureService : Service() {
         sendStatus("畫面讀取已停止")
     }
 
-    private fun sendStatus(message: String) {
+    private fun sendStatus(message: String, recognizedText: String? = null) {
         val update = Intent(ACTION_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS, message)
+        if (!recognizedText.isNullOrBlank()) update.putExtra(EXTRA_TEXT, recognizedText)
         sendBroadcast(update)
         val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIFICATION_ID, buildNotification(message))
@@ -223,6 +230,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "com.samwong.touchbridge.STOP_SCREEN_CAPTURE"
         const val ACTION_STATUS = "com.samwong.touchbridge.SCREEN_CAPTURE_STATUS"
         const val EXTRA_STATUS = "status"
+        const val EXTRA_TEXT = "recognized_text"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "touch_bridge_screen"
