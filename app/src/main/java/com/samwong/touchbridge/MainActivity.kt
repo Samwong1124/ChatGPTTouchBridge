@@ -83,7 +83,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage("辨識內容：$cleaned\n\n只會嘗試點擊畫面上文字相符的可點擊項目。是否繼續？")
             .setNegativeButton("取消") { _, _ -> status.text = "已取消" }
             .setPositiveButton("確認點擊") { _, _ ->
-                BridgeState.pendingText = cleaned
+                TouchAccessibilityService.requestClick(cleaned)
                 status.text = "已送出點擊要求：$cleaned"
             }.show()
     }
