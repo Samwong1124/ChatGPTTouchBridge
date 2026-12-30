@@ -20,3 +20,12 @@ The app includes a permission/status panel for Shizuku:
 - The app reports whether the Shizuku backend runs as shell/ADB (UID 2000) or root (UID 0).
 
 The app does not unlock the bootloader, root the device, install a root manager, or silently elevate privileges. Shizuku permission is optional and is not required for the basic accessibility demo. Root status is only reported when Shizuku is connected and permission has been granted.
+
+
+## Screen reading and local files
+
+Version 1.2 adds a **開始畫面讀取 / 停止畫面讀取** toggle. The first start opens Android's system screen-sharing consent prompt. While enabled, the foreground service performs on-device Chinese OCR and writes recognized text to:
+
+`Android/data/com.samwong.touchbridge/files/TouchBridge/screen_text_log.txt`
+
+The app also creates `learned_actions.json` in the same folder for future user-confirmed action notes. Press the same button again, or use the persistent notification's Stop action, to stop capture. Screen capture is never started silently.
