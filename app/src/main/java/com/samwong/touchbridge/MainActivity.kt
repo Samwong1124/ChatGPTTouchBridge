@@ -360,23 +360,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkKernelSuRoot() {
-        rootStatus = "KernelSU Root：正在向管理器申請唯讀身份檢查…"
+        rootStatus = "KernelSU Root：正在要求管理器進行唯讀檢查…"
         refreshPrivilegeStatus()
         Thread {
             var process: Process? = null
             val result = try {
-                process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id -u"))
-                val finished = process.waitFor(5, TimeUnit.SECONDS)
+                process = ProcessBuilder("su", "-c", "id -u")
+                    .redirectErrorStream(true)
+                    .start()
+                val outputThread = Thread {
+                    // Drain the small command output while the process runs.
+                }
+                outputThread.start()
+                val finished = process.waitFor(8, TimeUnit.SECONDS)
                 if (!finished) {
                     process.destroyForcibly()
-                    "KernelSU Root：檢查逾時"
+                    "KernelSU Root：等待授權逾時；請檢查 KernelSU 管理器的拒絕／允許紀錄"
                 } else {
                     val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-                    if (process.exitValue() == 0 && output == "0") "KernelSU Root：已授權（UID 0）"
-                    else "KernelSU Root：未獲授權／檢查失敗"
+                    when {
+                        process.exitValue() == 0 && output.lineSequence().lastOrNull()?.trim() == "0" ->
+                            "KernelSU Root：su 已成功（UID 0）"
+                        output.contains("denied", true) || output.contains("permission", true) ->
+                            "KernelSU Root：KernelSU 拒絕授權；請檢查此 App 的管理器規則"
+                        output.isBlank() ->
+                            "KernelSU Root：su 沒有輸出（exit ${process.exitValue()}）"
+                        else ->
+                            "KernelSU Root：檢查失敗（exit ${process.exitValue()}）：${output.take(120)}"
+                    }
                 }
             } catch (e: Exception) {
-                "KernelSU Root：無法呼叫 su（${e.message ?: "未安裝或未授權"}）"
+                "KernelSU Root：無法啟動 su（${e.javaClass.simpleName}: ${e.message ?: "未知錯誤"}）"
             } finally {
                 process?.destroy()
             }
