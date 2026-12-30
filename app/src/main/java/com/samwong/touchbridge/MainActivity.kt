@@ -1,6 +1,8 @@
 package com.samwong.touchbridge
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,15 +22,37 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import rikka.shizuku.Shizuku
 import java.util.concurrent.TimeUnit
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var privilegeStatus: TextView
     private lateinit var listenButton: Button
+    private lateinit var screenButton: Button
+    private var receiverRegistered = false
+    private val screenStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            setStatus(intent?.getStringExtra(ScreenCaptureService.EXTRA_STATUS) ?: "畫面讀取狀態已更新")
+            updateScreenButton()
+        }
+    }
+    private val screenCaptureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == RESULT_OK && data != null) {
+            val serviceIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+            }
+            androidx.core.content.ContextCompat.startForegroundService(this, serviceIntent)
+            setStatus("已獲螢幕分享授權，正在啟動畫面讀取")
+        } else setStatus("你取消咗螢幕分享授權，畫面讀取未開始")
+        updateScreenButton()
+    }
     private var waitingForSpeech = false
     @Volatile private var rootStatus = "KernelSU Root：尚未檢查"
 
@@ -80,6 +104,9 @@ class MainActivity : AppCompatActivity() {
         controlCard.addView(space(10))
         listenButton = actionButton("開始廣東話語音辨識", true) { startListening() }
         controlCard.addView(listenButton, matchWrap())
+        controlCard.addView(space(8))
+        screenButton = actionButton("開始畫面讀取", false) { toggleScreenCapture() }
+        controlCard.addView(screenButton, matchWrap())
         controlCard.addView(space(8))
         controlCard.addView(actionButton("文字輸入指令", false) { showTextInput() }, matchWrap())
         controlCard.addView(space(8))
@@ -134,6 +161,7 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        ensureLocalDataFolder()
 
         Shizuku.addBinderReceivedListenerSticky(binderListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
@@ -222,6 +250,47 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshPrivilegeStatus()
+        updateScreenButton()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!receiverRegistered) {
+            androidx.core.content.ContextCompat.registerReceiver(this, screenStatusReceiver, IntentFilter(ScreenCaptureService.ACTION_STATUS), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+            receiverRegistered = true
+        }
+        updateScreenButton()
+    }
+
+    override fun onStop() {
+        if (receiverRegistered) { unregisterReceiver(screenStatusReceiver); receiverRegistered = false }
+        super.onStop()
+    }
+
+    private fun toggleScreenCapture() {
+        if (ScreenCaptureService.active) {
+            startService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
+            setStatus("正在停止畫面讀取…")
+        } else {
+            val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+            screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+        }
+        updateScreenButton()
+    }
+
+    private fun updateScreenButton() {
+        if (!::screenButton.isInitialized) return
+        screenButton.text = if (ScreenCaptureService.active) "停止畫面讀取" else "開始畫面讀取"
+    }
+
+    private fun ensureLocalDataFolder() {
+        try {
+            val dir = File(getExternalFilesDir(null) ?: filesDir, "TouchBridge")
+            dir.mkdirs()
+            val learned = File(dir, "learned_actions.json")
+            if (!learned.exists()) learned.writeText("[]")
+            setStatus("本機資料夾已建立：Android/data/$packageName/files/TouchBridge")
+        } catch (_: Exception) { setStatus("無法建立本機資料夾") }
     }
 
     private fun requestShizukuPermission() {
@@ -355,6 +424,7 @@ class MainActivity : AppCompatActivity() {
         Shizuku.removeBinderReceivedListener(binderListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
         Shizuku.removeRequestPermissionResultListener(permissionListener)
+        if (receiverRegistered) { unregisterReceiver(screenStatusReceiver); receiverRegistered = false }
         super.onDestroy()
     }
 
