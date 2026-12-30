@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">ChatGPT Touch Bridge</string>
+    <string name="accessibility_service_name">Touch Bridge 點擊服務</string>
+    <string name="accessibility_service_description">只會按使用者確認的可見文字按鈕；不會執行付款、購買、刪除、轉帳或發送操作。</string>
+</resources>
