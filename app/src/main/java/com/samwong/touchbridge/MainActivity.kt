@@ -4,19 +4,18 @@ import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
-import android.view.Gravity
+import android.text.InputType
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -26,12 +25,10 @@ import androidx.core.content.ContextCompat
 import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
-    private var recognizer: SpeechRecognizer? = null
-    private var listening = false
-    private val handler = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
     private lateinit var privilegeStatus: TextView
     private lateinit var listenButton: Button
+    private var waitingForSpeech = false
 
     private val binderListener = Shizuku.OnBinderReceivedListener { refreshPrivilegeStatus() }
     private val binderDeadListener = Shizuku.OnBinderDeadListener { refreshPrivilegeStatus() }
@@ -46,51 +43,49 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(13, 17, 30)
         window.navigationBarColor = Color.rgb(13, 17, 30)
-        window.decorView.systemUiVisibility = 0
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(18), dp(20), dp(20))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(10, 15, 29), Color.rgb(27, 32, 53), Color.rgb(18, 25, 43))
-            )
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(10, 15, 29), Color.rgb(27, 32, 53), Color.rgb(18, 25, 43)))
         }
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(8), 0, dp(18))
         }
-
-        val brand = TextView(this).apply {
+        content.addView(TextView(this).apply {
             text = "TOUCH BRIDGE"
             textSize = 12f
             letterSpacing = 0.22f
             setTextColor(Color.rgb(133, 190, 255))
-        }
-        val heading = TextView(this).apply {
+        })
+        content.addView(TextView(this).apply {
             text = "手機語音控制"
             textSize = 29f
             setTextColor(Color.WHITE)
             setPadding(0, dp(8), 0, dp(5))
-        }
-        val subtitle = TextView(this).apply {
-            text = "講出畫面上的按鈕文字，確認後才會嘗試點擊。"
+        })
+        content.addView(TextView(this).apply {
+            text = "講出畫面上的按鈕文字，或者直接輸入文字；確認後才會嘗試點擊。"
             textSize = 14f
             setTextColor(Color.rgb(183, 194, 215))
-        }
-        content.addView(brand)
-        content.addView(heading)
-        content.addView(subtitle)
+        })
         content.addView(space(20))
 
         val controlCard = glassCard()
-        controlCard.addView(sectionTitle("語音控制"))
+        controlCard.addView(sectionTitle("操作控制"))
         controlCard.addView(space(10))
         listenButton = actionButton("開始廣東話語音辨識", true) { startListening() }
         controlCard.addView(listenButton, matchWrap())
         controlCard.addView(space(8))
-        controlCard.addView(actionButton("停止辨識", false) { stopListening("已停止辨識") }, matchWrap())
+        controlCard.addView(actionButton("文字輸入指令", false) { showTextInput() }, matchWrap())
+        controlCard.addView(space(8))
+        controlCard.addView(actionButton("停止辨識", false) {
+            waitingForSpeech = false
+            listenButton.isEnabled = true
+            setStatus("已停止")
+        }, matchWrap())
         controlCard.addView(space(12))
         status = TextView(this).apply {
             text = "●  等待開始"
@@ -126,14 +121,12 @@ class MainActivity : AppCompatActivity() {
         permissionCard.addView(space(8))
         permissionCard.addView(actionButton("重新檢查權限狀態", false) { refreshPrivilegeStatus() }, matchWrap())
         content.addView(permissionCard, matchWrap())
-
-        val note = TextView(this).apply {
-            text = "提示：Shizuku、KernelSU Root 與無障礙服務是三種不同權限。語音辨識亦需要裝置內有可用的語音服務。"
+        content.addView(TextView(this).apply {
+            text = "提示：Shizuku、KernelSU Root 與無障礙服務是三種不同權限。語音辨識由手機系統語音服務提供。"
             textSize = 12f
             setTextColor(Color.rgb(145, 158, 183))
             setPadding(dp(5), dp(16), dp(5), dp(8))
-        }
-        content.addView(note)
+        })
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
@@ -141,14 +134,13 @@ class MainActivity : AppCompatActivity() {
         Shizuku.addBinderReceivedListenerSticky(binderListener)
         Shizuku.addBinderDeadListener(binderDeadListener)
         Shizuku.addRequestPermissionResultListener(permissionListener)
-
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 10)
         }
         refreshPrivilegeStatus()
     }
 
-    private fun glassCard(): LinearLayout = LinearLayout(this).apply {
+    private fun glassCard() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(17), dp(17), dp(17), dp(17))
         background = rounded(Color.argb(38, 255, 255, 255), dp(22), Color.argb(48, 220, 235, 255))
@@ -166,15 +158,17 @@ class MainActivity : AppCompatActivity() {
         textSize = 14f
         isAllCaps = false
         setTextColor(if (primary) Color.rgb(10, 22, 42) else Color.rgb(225, 235, 250))
-        background = rounded(
-            if (primary) Color.rgb(142, 196, 255) else Color.argb(48, 255, 255, 255),
-            dp(14),
-            if (primary) Color.rgb(174, 215, 255) else Color.argb(55, 220, 235, 255)
-        )
+        val fill = if (primary) Color.rgb(142, 196, 255) else Color.argb(48, 255, 255, 255)
+        val stroke = if (primary) Color.rgb(174, 215, 255) else Color.argb(55, 220, 235, 255)
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(75, 255, 255, 255)),
+            rounded(fill, dp(14), stroke), null)
         minHeight = dp(49)
         setPadding(dp(12), dp(7), dp(12), dp(7))
         stateListAnimator = null
-        setOnClickListener { action() }
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            action()
+        }
     }
 
     private fun rounded(fill: Int, radius: Int, stroke: Int) = GradientDrawable().apply {
@@ -182,13 +176,43 @@ class MainActivity : AppCompatActivity() {
         cornerRadius = radius.toFloat()
         setStroke(dp(1), stroke)
     }
-
     private fun space(height: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, height) }
     private fun matchWrap() = LinearLayout.LayoutParams(-1, -2)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun setStatus(message: String) { if (::status.isInitialized) status.text = "●  $message" }
 
-    private fun setStatus(message: String) {
-        if (::status.isInitialized) status.text = "●  $message"
+    private fun showTextInput() {
+        val input = EditText(this).apply {
+            hint = "例如：設定、返回、搜尋"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input, matchWrap())
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("輸入要尋找的按鈕文字")
+            .setView(panel)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("下一步", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = input.text.toString().trim()
+                if (value.isBlank()) {
+                    input.error = "請輸入按鈕文字"
+                } else {
+                    dialog.dismiss()
+                    confirmClick(value)
+                }
+            }
+        }
+        dialog.show()
+        input.requestFocus()
     }
 
     override fun onResume() {
@@ -218,8 +242,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
-            val granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
                 privilegeStatus.text = "無障礙服務：請在系統設定確認\nShizuku：已啟動，Touch Bridge 未獲授權\nKernelSU Root：尚未獨立檢查"
                 return
             }
@@ -236,8 +259,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startListening() {
-        if (listening) {
-            setStatus("正在聆聽，請直接講出按鈕文字")
+        if (waitingForSpeech) {
+            setStatus("語音視窗已開啟，請講出按鈕文字")
             return
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -245,82 +268,37 @@ class MainActivity : AppCompatActivity() {
             setStatus("請先允許麥克風權限")
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            setStatus("找不到語音辨識服務；請檢查系統語音服務")
-            return
+        val intent = Intent("android.speech.action.RECOGNIZE_SPEECH").apply {
+            putExtra("android.speech.extra.LANGUAGE_MODEL", "free_form")
+            putExtra("android.speech.extra.LANGUAGE", "yue-Hant-HK")
+            putExtra("android.speech.extra.LANGUAGE_PREFERENCE", "yue-Hant-HK")
+            putExtra("android.speech.extra.PROMPT", "請講出畫面上按鈕文字")
+            putExtra("android.speech.extra.MAX_RESULTS", 3)
         }
         try {
-            recognizer?.destroy()
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            recognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { listening = true; setStatus("正在聆聽，請開始說話") }
-                override fun onBeginningOfSpeech() { setStatus("聽到聲音，正在辨識…") }
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { setStatus("收到語音，處理中…") }
-                override fun onError(error: Int) {
-                    listening = false
-                    listenButton.isEnabled = true
-                    val message = when (error) {
-                        SpeechRecognizer.ERROR_CLIENT -> "語音服務回報客戶端錯誤（5）。已重置，請再按開始"
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "麥克風權限不足，請檢查權限"
-                        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "語音服務不支援廣東話語言設定"
-                        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "廣東話語音包未可用"
-                        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "網絡連線有問題，請檢查網絡"
-                        SpeechRecognizer.ERROR_NO_MATCH -> "未辨識到內容，請再試一次"
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "未聽到語音，請按開始後再講"
-                        else -> "辨識失敗（錯誤 $error），請重新開始"
-                    }
-                    setStatus(message)
-                    recognizer?.destroy()
-                    recognizer = null
-                }
-                override fun onResults(results: Bundle?) {
-                    listening = false
-                    listenButton.isEnabled = true
-                    val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    if (phrase.isBlank()) setStatus("未辨識到內容") else confirmClick(phrase)
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+            waitingForSpeech = true
             listenButton.isEnabled = false
-            setStatus("正在準備語音服務…")
-            handler.postDelayed({
-                if (!isFinishing && recognizer != null) {
-                    try {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "yue-Hant-HK")
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "yue-Hant-HK")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "請講出畫面上按鈕文字")
-                            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                        }
-                        recognizer?.startListening(intent)
-                    } catch (e: Exception) {
-                        listening = false
-                        listenButton.isEnabled = true
-                        setStatus("無法啟動語音服務：${e.message ?: "請重試"}")
-                        recognizer?.destroy()
-                        recognizer = null
-                    }
-                }
-            }, 450)
-        } catch (e: Exception) {
-            listening = false
+            setStatus("正在開啟手機系統語音辨識…")
+            startActivityForResult(intent, SPEECH_REQUEST_CODE)
+        } catch (_: Exception) {
+            waitingForSpeech = false
             listenButton.isEnabled = true
-            setStatus("建立語音服務失敗：${e.message ?: "請檢查系統語音服務"}")
+            setStatus("手機未提供可啟動的語音辨識畫面；請使用文字輸入功能")
         }
     }
 
-    private fun stopListening(message: String) {
-        handler.removeCallbacksAndMessages(null)
-        listening = false
-        try { recognizer?.cancel() } catch (_: Exception) {}
-        try { recognizer?.destroy() } catch (_: Exception) {}
-        recognizer = null
-        if (::listenButton.isInitialized) listenButton.isEnabled = true
-        setStatus(message)
+    @Deprecated("Deprecated in Android API; retained for broad device compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SPEECH_REQUEST_CODE) return
+        waitingForSpeech = false
+        listenButton.isEnabled = true
+        if (resultCode == RESULT_OK) {
+            val phrase = data?.getStringArrayListExtra("android.speech.extra.RESULTS")?.firstOrNull().orEmpty()
+            if (phrase.isBlank()) setStatus("未辨識到內容，請再試一次") else confirmClick(phrase)
+        } else {
+            setStatus("語音辨識已取消或未完成；可以改用文字輸入")
+        }
     }
 
     private fun confirmClick(phrase: String) {
@@ -332,22 +310,24 @@ class MainActivity : AppCompatActivity() {
         }
         AlertDialog.Builder(this)
             .setTitle("確認點擊")
-            .setMessage("辨識內容：$cleaned\n\n只會嘗試點擊畫面上文字相符的可點擊項目。是否繼續？")
+            .setMessage("輸入／辨識內容：$cleaned\n\n只會嘗試點擊畫面上文字相符的可點擊項目。是否繼續？")
             .setNegativeButton("取消") { _, _ -> setStatus("已取消") }
             .setPositiveButton("確認點擊") { _, _ ->
                 TouchAccessibilityService.requestClick(cleaned)
                 setStatus("已送出點擊要求：$cleaned")
-            }
-            .show()
+            }.show()
     }
 
     override fun onDestroy() {
-        stopListening("已停止")
+        waitingForSpeech = false
         Shizuku.removeBinderReceivedListener(binderListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
         Shizuku.removeRequestPermissionResultListener(permissionListener)
         super.onDestroy()
     }
 
-    companion object { private const val SHIZUKU_REQUEST_CODE = 2026 }
+    companion object {
+        private const val SHIZUKU_REQUEST_CODE = 2026
+        private const val SPEECH_REQUEST_CODE = 2027
+    }
 }
