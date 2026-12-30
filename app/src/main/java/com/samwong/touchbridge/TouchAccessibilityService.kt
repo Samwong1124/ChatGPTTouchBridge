@@ -74,6 +74,11 @@ class TouchAccessibilityService : AccessibilityService() {
 
         fun isConnected(): Boolean = instance != null
 
+        fun isTouchBridgeForeground(): Boolean {
+            val service = instance ?: return false
+            return service.rootInActiveWindow?.packageName?.toString() == service.packageName
+        }
+
         fun requestClick(text: String): Boolean {
             val service = instance ?: return false
             BridgeState.pendingText = text
