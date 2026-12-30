@@ -23,12 +23,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import rikka.shizuku.Shizuku
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var privilegeStatus: TextView
     private lateinit var listenButton: Button
     private var waitingForSpeech = false
+    @Volatile private var rootStatus = "KernelSU Root：尚未檢查"
 
     private val binderListener = Shizuku.OnBinderReceivedListener { refreshPrivilegeStatus() }
     private val binderDeadListener = Shizuku.OnBinderDeadListener { refreshPrivilegeStatus() }
@@ -118,6 +120,8 @@ class MainActivity : AppCompatActivity() {
         permissionCard.addView(actionButton("開啟 Shizuku 官方頁面", false) {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
         }, matchWrap())
+        permissionCard.addView(space(8))
+        permissionCard.addView(actionButton("檢查 KernelSU Root", false) { checkKernelSuRoot() }, matchWrap())
         permissionCard.addView(space(8))
         permissionCard.addView(actionButton("重新檢查權限狀態", false) { refreshPrivilegeStatus() }, matchWrap())
         content.addView(permissionCard, matchWrap())
@@ -238,12 +242,12 @@ class MainActivity : AppCompatActivity() {
     private fun refreshPrivilegeStatus() {
         if (!::privilegeStatus.isInitialized) return
         if (!Shizuku.pingBinder()) {
-            privilegeStatus.text = "無障礙服務：請在系統設定確認\nShizuku：未連接／未啟動\nKernelSU Root：尚未獨立檢查"
+            privilegeStatus.text = "無障礙服務：${if (TouchAccessibilityService.isConnected()) "已啟用" else "未啟用"}\nShizuku：未連接／未啟動\n$rootStatus"
             return
         }
         try {
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                privilegeStatus.text = "無障礙服務：請在系統設定確認\nShizuku：已啟動，Touch Bridge 未獲授權\nKernelSU Root：尚未獨立檢查"
+                privilegeStatus.text = "無障礙服務：${if (TouchAccessibilityService.isConnected()) "已啟用" else "未啟用"}\nShizuku：已啟動，Touch Bridge 未獲授權\n$rootStatus"
                 return
             }
             val uid = Shizuku.getUid()
@@ -252,12 +256,40 @@ class MainActivity : AppCompatActivity() {
                 2000 -> "ADB／Shell 後端（UID 2000）"
                 else -> "其他後端（UID $uid）"
             }
-            privilegeStatus.text = "無障礙服務：請在系統設定確認\nShizuku：已連接並已授權\nShizuku 後端：$backend\nKernelSU Root：需獨立檢查"
+            privilegeStatus.text = "無障礙服務：${if (TouchAccessibilityService.isConnected()) "已啟用" else "未啟用"}\nShizuku：已連接並已授權\nShizuku 後端：$backend\n$rootStatus"
         } catch (_: Exception) {
-            privilegeStatus.text = "Shizuku：狀態檢查失敗\nKernelSU Root：需獨立檢查"
+            privilegeStatus.text = "Shizuku：狀態檢查失敗\n$rootStatus"
         }
     }
 
+    private fun checkKernelSuRoot() {
+        rootStatus = "KernelSU Root：正在向管理器申請唯讀身份檢查…"
+        refreshPrivilegeStatus()
+        Thread {
+            var process: Process? = null
+            val result = try {
+                process = Runtime.getRuntime().exec(arrayOf("su", "-c", "id -u"))
+                val finished = process.waitFor(5, TimeUnit.SECONDS)
+                if (!finished) {
+                    process.destroyForcibly()
+                    "KernelSU Root：檢查逾時"
+                } else {
+                    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+                    if (process.exitValue() == 0 && output == "0") "KernelSU Root：已授權（UID 0）"
+                    else "KernelSU Root：未獲授權／檢查失敗"
+                }
+            } catch (e: Exception) {
+                "KernelSU Root：無法呼叫 su（${e.message ?: "未安裝或未授權"}）"
+            } finally {
+                process?.destroy()
+            }
+            runOnUiThread {
+                rootStatus = result
+                refreshPrivilegeStatus()
+                setStatus(result)
+            }
+        }.start()
+    }
     private fun startListening() {
         if (waitingForSpeech) {
             setStatus("語音視窗已開啟，請講出按鈕文字")
@@ -313,8 +345,8 @@ class MainActivity : AppCompatActivity() {
             .setMessage("輸入／辨識內容：$cleaned\n\n只會嘗試點擊畫面上文字相符的可點擊項目。是否繼續？")
             .setNegativeButton("取消") { _, _ -> setStatus("已取消") }
             .setPositiveButton("確認點擊") { _, _ ->
-                TouchAccessibilityService.requestClick(cleaned)
-                setStatus("已送出點擊要求：$cleaned")
+                val accepted = TouchAccessibilityService.requestClick(cleaned)
+                setStatus(if (accepted) "正在返回上一個應用，準備尋找：$cleaned" else "無障礙服務未啟用，請先開啟 Touch Bridge 點擊服務")
             }.show()
     }
 
