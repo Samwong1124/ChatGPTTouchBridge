@@ -34,10 +34,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var privilegeStatus: TextView
     private lateinit var listenButton: Button
     private lateinit var screenButton: Button
+    private lateinit var recognizedInput: EditText
     private var receiverRegistered = false
     private val screenStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: Intent?) {
             setStatus(intent?.getStringExtra(ScreenCaptureService.EXTRA_STATUS) ?: "畫面讀取狀態已更新")
+            val recognized = intent?.getStringExtra(ScreenCaptureService.EXTRA_TEXT).orEmpty()
+            if (recognized.isNotBlank() && ::recognizedInput.isInitialized) recognizedInput.setText(recognized)
             updateScreenButton()
         }
     }
@@ -124,6 +127,29 @@ class MainActivity : AppCompatActivity() {
             background = rounded(Color.argb(45, 120, 170, 255), dp(13), Color.argb(45, 160, 195, 255))
         }
         controlCard.addView(status, matchWrap())
+        controlCard.addView(space(10))
+        controlCard.addView(TextView(this).apply {
+            text = "最近一次辨識到的畫面文字"
+            textSize = 13f
+            setTextColor(Color.rgb(183, 194, 215))
+        }, matchWrap())
+        recognizedInput = EditText(this).apply {
+            hint = "切換到目標 App 讀取後，文字會顯示在這裡"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            minLines = 2
+            maxLines = 4
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            background = rounded(Color.argb(30, 255, 255, 255), dp(12), Color.argb(50, 220, 235, 255))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        controlCard.addView(recognizedInput, matchWrap())
+        controlCard.addView(space(8))
+        controlCard.addView(actionButton("用辨識文字作為點擊目標", true) {
+            val target = recognizedInput.text.toString().lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            if (target.isBlank()) setStatus("目前沒有可用的辨識文字")
+            else confirmClick(target.take(40))
+        }, matchWrap())
         content.addView(controlCard, matchWrap())
         content.addView(space(14))
 
