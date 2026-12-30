@@ -47,6 +47,9 @@ class TouchAccessibilityService : AccessibilityService() {
                 val clicked = clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 BridgeState.pendingText = null
                 lastResult = if (clicked) "已點擊：$target" else "找到「$target」，但系統拒絕點擊"
+                if (clicked) {
+                    LocalLearningStore.recordConfirmedClick(this, root.packageName?.toString().orEmpty(), target)
+                }
                 return
             }
         }
