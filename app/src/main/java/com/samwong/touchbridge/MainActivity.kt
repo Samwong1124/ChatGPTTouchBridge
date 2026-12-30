@@ -179,7 +179,7 @@ class MainActivity : AppCompatActivity() {
         permissionCard.addView(actionButton("重新檢查權限狀態", false) { refreshPrivilegeStatus() }, matchWrap())
         content.addView(permissionCard, matchWrap())
         content.addView(TextView(this).apply {
-            text = "提示：Shizuku、KernelSU Root 與無障礙服務是三種不同權限。語音辨識由手機系統語音服務提供。"
+            text = "本機學習：只記錄你確認且成功的點擊例子；不會自動操作付款、刪除或發送等高風險項目。\n\n提示：Shizuku、KernelSU Root 與無障礙服務是三種不同權限。語音辨識由手機系統語音服務提供。"
             textSize = 12f
             setTextColor(Color.rgb(145, 158, 183))
             setPadding(dp(5), dp(16), dp(5), dp(8))
@@ -315,7 +315,9 @@ class MainActivity : AppCompatActivity() {
             dir.mkdirs()
             val learned = File(dir, "learned_actions.json")
             if (!learned.exists()) learned.writeText("[]")
-            setStatus("本機資料夾已建立：Android/data/$packageName/files/TouchBridge")
+            val examples = File(dir, "training_examples.jsonl")
+            if (!examples.exists()) examples.writeText("")
+            setStatus("本機學習資料夾已建立；成功且經你確認的點擊會記錄為例子")
         } catch (_: Exception) { setStatus("無法建立本機資料夾") }
     }
 
