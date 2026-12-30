@@ -368,8 +368,9 @@ class MainActivity : AppCompatActivity() {
                 process = ProcessBuilder("su", "-c", "id -u")
                     .redirectErrorStream(true)
                     .start()
+                val capturedOutput = java.util.concurrent.atomic.AtomicReference("")
                 val outputThread = Thread {
-                    // Drain the small command output while the process runs.
+                    capturedOutput.set(process.inputStream.bufferedReader().use { it.readText() }.trim())
                 }
                 outputThread.start()
                 val finished = process.waitFor(8, TimeUnit.SECONDS)
@@ -377,7 +378,8 @@ class MainActivity : AppCompatActivity() {
                     process.destroyForcibly()
                     "KernelSU Root：等待授權逾時；請檢查 KernelSU 管理器的拒絕／允許紀錄"
                 } else {
-                    val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+                    outputThread.join(1000)
+                    val output = capturedOutput.get()
                     when {
                         process.exitValue() == 0 && output.lineSequence().lastOrNull()?.trim() == "0" ->
                             "KernelSU Root：su 已成功（UID 0）"
