@@ -23,6 +23,10 @@ import androidx.core.app.NotificationCompat
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.objects.ObjectDetection
+import com.google.mlkit.vision.objects.defaults.ObjectDetectorOptions
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -40,6 +44,15 @@ class ScreenCaptureService : Service() {
     private val recognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
+    private val objectDetector by lazy {
+        val options = ObjectDetectorOptions.Builder()
+            .setDetectorMode(ObjectDetectorOptions.STREAM_MODE)
+            .enableMultipleObjects()
+            .enableClassification()
+            .build()
+        ObjectDetection.getClient(options)
+    }
+    @Volatile private var lastFrameSaveAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -122,7 +135,8 @@ class ScreenCaptureService : Service() {
                 return
             }
             val bitmap = imageToBitmap(image) ?: return
-            recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            val input = InputImage.fromBitmap(bitmap, 0)
+            val textTask = recognizer.process(input)
                 .addOnSuccessListener { result ->
                     val text = result.text.trim()
                     if (text.isNotBlank()) {
@@ -130,10 +144,32 @@ class ScreenCaptureService : Service() {
                         saveRecognizedText(text)
                         sendStatus("畫面讀取中，已辨識文字", text)
                     } else {
-                        sendStatus("畫面讀取中，暫時未找到文字")
+                        sendStatus("畫面讀取中，正在分析圖像")
                     }
                 }
                 .addOnFailureListener { sendStatus("畫面文字辨識失敗") }
+            val objectTask = objectDetector.process(input)
+                .addOnSuccessListener { detected ->
+                    val descriptions = detected.mapIndexed { index, item ->
+                        val box = item.boundingBox
+                        val category = item.labels.maxByOrNull { it.confidence }
+                        JSONObject().apply {
+                            put("id", index)
+                            put("bounds", JSONObject().apply {
+                                put("left", box.left); put("top", box.top)
+                                put("right", box.right); put("bottom", box.bottom)
+                            })
+                            put("label", category?.text ?: "unclassified")
+                            put("confidence", category?.confidence ?: 0f)
+                        }
+                    }
+                    saveVisionExample(bitmap, descriptions)
+                    val summary = if (descriptions.isEmpty()) "未找到通用物件" else
+                        descriptions.take(5).joinToString("、") { it.optString("label") }
+                    sendStatus("圖像分析：${descriptions.size} 個物件（${summary}）")
+                }
+                .addOnFailureListener { sendStatus("圖像分析失敗；文字辨識仍可使用") }
+            com.google.android.gms.tasks.Tasks.whenAllComplete(textTask, objectTask)
                 .addOnCompleteListener {
                     bitmap.recycle()
                     processing.set(false)
@@ -172,6 +208,31 @@ class ScreenCaptureService : Service() {
                 val recent = file.readLines().takeLast(120).joinToString("\n")
                 file.writeText(recent)
             }
+        } catch (_: Exception) {}
+    }
+
+    private fun saveVisionExample(bitmap: Bitmap, objects: List<JSONObject>) {
+        val now = System.currentTimeMillis()
+        if (now - lastFrameSaveAt < 5000L) return
+        lastFrameSaveAt = now
+        try {
+            val base = getExternalFilesDir(null) ?: filesDir
+            val dir = File(base, "TouchBridge/training/images")
+            if (!dir.exists() && !dir.mkdirs()) return
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))
+            val imageFile = File(dir, "frame_$stamp.jpg")
+            FileOutputStream(imageFile).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+            val labelsDir = File(base, "TouchBridge/training/labels")
+            labelsDir.mkdirs()
+            val metadata = JSONObject().apply {
+                put("image", imageFile.name)
+                put("timestamp_ms", now)
+                put("image_width", bitmap.width)
+                put("image_height", bitmap.height)
+                put("objects", JSONArray().apply { objects.forEach { put(it) } })
+                put("note", "Generic on-device object detection; not game-specific training")
+            }
+            File(labelsDir, "frame_$stamp.json").writeText(metadata.toString(2))
         } catch (_: Exception) {}
     }
 
@@ -220,6 +281,7 @@ class ScreenCaptureService : Service() {
     override fun onDestroy() {
         stopCapture()
         try { recognizer.close() } catch (_: Exception) {}
+        try { objectDetector.close() } catch (_: Exception) {}
         worker?.quitSafely()
         super.onDestroy()
     }
